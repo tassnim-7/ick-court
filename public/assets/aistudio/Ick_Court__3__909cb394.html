@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ick Court</title>
+<meta name="claude:search" content="A live party game where friends rate dating scenarios from 0 to 10, reveal votes together and make the outlier defend themselves, with a group chat for texts and voice notes. Bold sticker style.">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;800&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);--bg:#3b2bff;--ink:#14102b;--paper:#fff;--pop:#c8ff3d;--hot:#ff5fc8}
+@media(prefers-color-scheme:dark){:root{--bg:#1b1460;--paper:#f4f1ff;color-scheme:dark}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 16px "Bricolage Grotesque",system-ui,sans-serif}
+main{max-width:460px;margin:auto;padding:20px 16px;text-align:center}
+h1{color:var(--pop);font-size:2.6rem;margin:0;transform:rotate(-3deg)}
+.box{background:var(--paper);border:3px solid var(--ink);border-radius:20px;box-shadow:6px 6px 0 var(--ink);padding:20px;margin:18px 0}
+#q{font-size:1.7rem;font-weight:800;line-height:1.2}
+input,button{font:800 1rem "Bricolage Grotesque",system-ui,sans-serif;border:3px solid var(--ink);border-radius:99px;padding:10px 16px}
+button{background:var(--pop);color:var(--ink);cursor:pointer;margin:4px}
+input[type=range]{width:100%;accent-color:var(--hot);padding:0;border:0}
+#num{font-size:4rem;font-weight:800}
+#people span{display:inline-block;background:var(--paper);border:3px solid var(--ink);border-radius:14px;padding:8px 12px;margin:5px;font-weight:800;transform:rotate(-2deg)}
+#people span:nth-child(even){transform:rotate(2deg);background:var(--hot)}
+#verdict{color:var(--pop);font-size:1.4rem;font-weight:800}
+#status{color:#fff}
+.big{display:block;width:100%;margin:12px 0;padding:16px;font-size:1.2rem}
+#boxes{display:flex;gap:6px;justify-content:center}#boxes input{width:100%;min-width:0;padding:10px 0;text-align:center;border-radius:12px;font-size:1.5rem}
+#share{font-size:2.8rem;font-weight:800;letter-spacing:.1em}#players div{padding:8px;margin:8px 0;border-radius:12px;background:var(--pop);font-weight:800}
+#log{max-height:300px;overflow-y:auto;text-align:left;overflow-wrap:anywhere}#log div{margin:8px 0}audio{display:block;max-width:100%}#msg{width:100%;margin-bottom:6px}
+</style>
+</head>
+<body>
+<main>
+<h1>ICK COURT ⚖️</h1>
+<p id="status" role="status"></p>
+<div class="box" id="home"><p><b>court is (almost) in session</b></p><button class="big" id="toJoin">join party</button><button class="big" id="toHost">host party</button></div>
+<div class="box" id="setup" hidden><p><b>what do we call you, bestie?</b></p><input id="name" maxlength="14" aria-label="Your name"><div id="codeArea"><p><b>enter the host’s code</b></p><div id="boxes"></div></div><p><button id="go"></button><button id="back">back</button></p></div>
+<div id="lobby" hidden><div class="box"><small>SHARE CODE</small><div id="share"></div><button id="copy">copy code 📋</button></div><div class="box"><b id="wait"></b><div id="players"></div><button class="big" id="start">start the trial ⚖️</button></div></div>
+<div id="game" hidden>
+<div class="box"><small id="round"></small><p id="q"></p></div>
+<div class="box" id="vote"><div id="num">5</div><input type="range" id="range" min="0" max="10" value="5" aria-label="Your rating"><button id="lock">lock it in 🔒</button></div>
+<div id="verdict" aria-live="polite"></div>
+<div id="people"></div>
+<div id="react"></div>
+<button id="force">reveal now 👀</button><button id="next">next case ➡️</button>
+<div class="box"><b>the group chat 💬</b><div id="log"></div><input id="msg" maxlength="300" aria-label="Message" placeholder="spill…"><button id="send">send</button><button id="mic">🎙️ voice note</button><p id="note" role="status">saved and visible to anyone with access to this game</p></div>
+</div>
+</main>
+<script>
+const C=["replies in 3 to 5 business days but watches your story in 8 seconds","makes you a playlist and it’s 40 minutes of whale sounds","claps when the plane lands","remembers your coffee order but not your birthday","has a skincare routine longer than your relationship","says “bestie” to the waiter","asks ChatGPT what you meant by “ok”","sends voice notes that need chapters","lets you have the last fry, then brings it up for a week","calls their houseplants “the kids”","types with one finger, extremely confidently","shows up early with snacks but has 2% battery forever","has 14,000 unread emails and feels fine","narrates their own cooking like a TV chef","defends pineapple on pizza with a slideshow","still uses their ex’s Netflix","practices arguments in the shower and loses","texts “on my way” from bed"];
+const $=id=>document.getElementById(id);
+let room=null,me={},peers=[];
+const all=()=>room?peers.filter(p=>p.presence.name):[{isMe:true,presence:me}];
+const round=()=>Math.max(0,...all().map(p=>Number(p.presence.r)||0));
+function set(p){Object.assign(me,p);if(room)room.presence(p).catch(()=>$('status').textContent='connection hiccup, try again');render()}
+function render(){
+if(!me.name)return;
+if(!me.go){if(all().some(p=>p.presence.go))return enter();
+const ps=all(),hosted=ps.some(p=>p.presence.h);
+$('players').replaceChildren(...ps.map(p=>{const d=document.createElement('div');d.textContent=(p.presence.h?'👑 ':'')+String(p.presence.name).slice(0,14)+(p.isMe?' (you)':'');return d}));
+$('wait').textContent=hosted?(me.h?'waiting for players… ':'waiting for the host to start… ')+ps.length:'no host here yet, check the code';
+$('start').hidden=!me.h;return}
+const r=round(),ps=all(),voted=p=>p.presence.vr===r;
+if((me.r||0)<r){set({r});return}
+const open=ps.some(p=>p.presence.f===r)||(ps.length&&ps.every(voted));
+$('round').textContent='case #'+(r+1);
+$('q').textContent='they’re a 10 but they '+C[(r*7)%C.length];
+$('vote').hidden=me.vr===r||open;
+$('force').hidden=open;
+$('people').replaceChildren(...ps.map(p=>{const s=document.createElement('span'),x=p.presence;
+s.textContent=String(x.name).slice(0,14)+(p.isMe?' (you)':'')+' '+(open?(voted(p)?Number(x.v):'🙈'):(voted(p)?'✅':'🤔'))+(x.er===r?' '+String(x.e).slice(0,2):'');return s}));
+let t='';
+if(open){const v=ps.filter(voted);if(v.length){const avg=v.reduce((a,p)=>a+Number(p.presence.v),0)/v.length;
+t='the jury says '+avg.toFixed(1)+(avg>=8?' · wife them up 💍':avg>=5?' · situationship material 🫠':' · blocked and reported 🚫');
+if(v.length>1){const far=[...v].sort((a,b)=>Math.abs(b.presence.v-avg)-Math.abs(a.presence.v-avg))[0];
+if(Math.abs(far.presence.v-avg)>=2)t+=' — '+far.presence.name+', you’re on trial. 20 seconds to defend yourself.'}}}
+$('verdict').textContent=t}
+$('range').oninput=e=>$('num').textContent=e.target.value;
+$('lock').onclick=()=>set({v:Number($('range').value),vr:round()});
+$('force').onclick=()=>set({f:round()});
+$('next').onclick=()=>set({r:round()+1});
+['💀','😭','🚩','🫶','🧢'].forEach(e=>{const b=document.createElement('button');b.textContent=e;b.onclick=()=>set({e,er:round()});$('react').append(b)});
+let code='',hosting=false;
+const boxes=Array.from({length:6},(_,i)=>{const x=document.createElement('input');x.inputMode='numeric';x.setAttribute('aria-label','Code digit '+(i+1));$('boxes').append(x);return x});
+const fill=(i,v)=>{const d=v.replace(/\D/g,'');if(!d){boxes[i].value='';return}[...d].slice(0,6-i).forEach((c,k)=>boxes[i+k].value=c);boxes[Math.min(5,i+d.length)].focus()};
+boxes.forEach((x,i)=>{x.oninput=()=>fill(i,x.value);x.onkeydown=e=>{if(e.key==='Backspace'&&!x.value&&i)boxes[i-1].focus()}});
+function screen(id){for(const k of ['home','setup','lobby','game'])$(k).hidden=k!==id}
+function setup(h){hosting=h;screen('setup');$('codeArea').hidden=h;$('go').textContent=h?'create room':'enter the court';$('status').textContent=''}
+$('toHost').onclick=()=>setup(true);
+$('toJoin').onclick=()=>setup(false);
+$('back').onclick=()=>{screen('home');$('status').textContent=''};
+const hash=location.hash.slice(1);
+if(/^\d{6}$/.test(hash)){setup(false);[...hash].forEach((c,i)=>boxes[i].value=c)}
+$('go').onclick=async()=>{const name=$('name').value.trim();if(!name)return $('name').focus();
+const c=hosting?String(Math.floor(100000+Math.random()*900000)):boxes.map(x=>x.value).join('');
+if(c.length<6)return $('status').textContent='the code is 6 digits';
+$('go').disabled=$('back').disabled=true;$('status').textContent='joining…';
+const fail=t=>{$('go').disabled=$('back').disabled=false;$('status').textContent=t};
+const [lobby,db]=await ready;
+if(lobby){try{room=await lobby.join('g-'+c)}catch(e){return fail('couldn’t join that room, try again')}}
+else if(!hosting)return fail('joining isn’t available in this view. open the shared link while signed in.');
+code=c;$('share').textContent=c.slice(0,3)+' '+c.slice(3);
+screen('lobby');set({name,r:0,h:hosting?1:0});
+if(db){chat=db.collection('rooms/'+code+'/chat');chat.orderBy('t','desc').limit(30).onSnapshot(showChat,()=>note('chat disconnected, refresh the page'))}
+if(!room){$('status').textContent='solo mode: live sync isn’t available in this view';return}
+label();room.onPeers(c=>{peers=c.peers;label();render()},()=>$('status').textContent='live sync dropped, refresh the page')};
+const label=()=>$('status').textContent='room code: '+code+' · '+all().length+' in court';
+function enter(){screen('game');set({go:1})}
+$('start').onclick=enter;
+$('copy').onclick=()=>navigator.clipboard.writeText(code).then(()=>$('copy').textContent='copied ✅',()=>$('status').textContent='copy didn’t work, read the code out');
+let chat=null,rec=null;const mine=new Set();
+const note=t=>$('note').textContent=t;
+async function post(data){
+if(!chat)return note('chat isn’t available in this view. sign in and check your access.');
+try{const id=Date.now()+'-'+Math.random().toString(36).slice(2,8);mine.add(id);await chat.doc(id).set({name:me.name,t:Date.now(),...data});return true}catch(e){note('that didn’t send. you may not have permission to post here.')}}
+$('send').onclick=async()=>{const text=$('msg').value.trim();if(text&&await post({text}))$('msg').value=''};
+$('msg').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('send').click()};
+$('mic').onclick=async()=>{
+if(rec){if(rec.state==='recording')rec.stop();return}
+let stream;
+try{stream=await navigator.mediaDevices.getUserMedia({audio:true});
+const parts=[];rec=new MediaRecorder(stream,{audioBitsPerSecond:16000});
+rec.ondataavailable=e=>parts.push(e.data);
+rec.onstop=()=>{stream.getTracks().forEach(t=>t.stop());const type=rec.mimeType.split(';')[0]||'audio/webm';rec=null;$('mic').textContent='🎙️ voice note';
+const f=new FileReader();f.onload=()=>{if(f.result.length>200000)return note('voice note too big, try a shorter one');post({audio:f.result})};f.readAsDataURL(new Blob(parts,{type}))};
+rec.start();const cur=rec;setTimeout(()=>{if(cur.state==='recording')cur.stop()},15000);
+$('mic').textContent='⏹️ stop & send (15s max)';
+}catch(e){rec=null;stream?.getTracks().forEach(t=>t.stop());note('mic isn’t available here. try a computer browser and allow the microphone.')}};
+const rows=new Map();
+function showChat(snap){
+const docs=[...snap.docs].reverse(),keep=new Set(docs.map(d=>d.id));
+for(const [id,el] of rows)if(!keep.has(id)){el.remove();rows.delete(id)}
+for(const d of docs){if(rows.has(d.id))continue;const m=d.data(),el=document.createElement('div'),b=document.createElement('b');
+b.textContent=String(m.name).slice(0,14)+': ';el.append(b);
+if(String(m.audio).startsWith('data:audio/')){const a=document.createElement('audio');a.controls=true;a.src=m.audio;el.append(a)}else el.append(String(m.text||''));
+if(mine.has(d.id)){const x=document.createElement('button');x.textContent='delete';x.onclick=()=>chat.doc(d.id).delete().catch(()=>note('couldn’t delete that'));el.append(x)}
+rows.set(d.id,el);$('log').append(el);$('log').scrollTop=$('log').scrollHeight}}
+const use=async n=>{try{return await window.claude?.use(n)}catch(e){return null}};
+const ready=Promise.all([use('room'),use('db')]);
+$('status').textContent='';
+</script>
+</body>
+</html>

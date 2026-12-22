@@ -1,0 +1,6 @@
+{
+  "name": "Ick Court",
+  "description": "A live, shareable party game where friends rate dating scenarios from 0 to 10, reveal votes together, and put the outlier on trial with live chat and voice notes.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
